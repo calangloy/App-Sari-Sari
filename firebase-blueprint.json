@@ -5,42 +5,49 @@
       "description": "An item in the inventory",
       "type": "object",
       "properties": {
-        "barcode": { "type": "string", "description": "Unique barcode of the product" },
-        "name": { "type": "string", "description": "Name of the product" },
+        "barcode": { "type": "string", "description": "Unique barcode of the product", "maxLength": 64 },
+        "name": { "type": "string", "description": "Name of the product", "maxLength": 200 },
         "costPrice": { "type": "number", "description": "Buying price from supplier" },
         "sellingPrice": { "type": "number", "description": "Retail price for customers" },
         "stockLevel": { "type": "number", "description": "Current quantity in stock" },
-        "category": { "type": "string", "description": "Category of the product" },
-        "supplierId": { "type": "string", "description": "ID of the current supplier" },
+        "category": { "type": "string", "description": "Category of the product", "maxLength": 100 },
+        "supplierId": { "type": "string", "description": "ID of the current supplier", "maxLength": 128 },
+        "imageUrl": { "type": "string", "description": "Optional base64 or URL product image", "maxLength": 1048576 },
+        "storeId": { "type": "string", "description": "Tenant store identifier", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["barcode", "name", "costPrice", "sellingPrice", "stockLevel"]
+      "required": ["barcode", "name", "costPrice", "sellingPrice", "stockLevel", "category"]
     },
     "Sale": {
       "title": "Sale",
       "description": "A transaction record",
       "type": "object",
       "properties": {
-        "items": {
-          "type": "array",
-          "description": "List of items sold"
-        },
+        "items": { "type": "array", "description": "List of items sold" },
+        "subtotal": { "type": "number" },
+        "tax": { "type": "number" },
         "total": { "type": "number" },
         "paymentMethod": { "type": "string", "enum": ["cash", "card", "e-wallet"] },
-        "customerId": { "type": "string" },
-        "timestamp": { "type": "string", "format": "date-time" }
+        "orderId": { "type": "string", "maxLength": 64 },
+        "cashierId": { "type": "string", "maxLength": 128 },
+        "cashierName": { "type": "string", "maxLength": 200 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["items", "total", "paymentMethod", "timestamp"]
+      "required": ["items", "total", "paymentMethod", "timestamp", "orderId"]
     },
     "Customer": {
       "title": "Customer",
       "description": "Customer information",
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "phone": { "type": "string" },
+        "name": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 20 },
         "points": { "type": "number" },
-        "totalSpent": { "type": "number" }
+        "totalSpent": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name"]
     },
@@ -49,10 +56,12 @@
       "description": "Supplier information",
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "contactPerson": { "type": "string" },
-        "phone": { "type": "string" },
-        "email": { "type": "string" }
+        "name": { "type": "string", "maxLength": 200 },
+        "contactPerson": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 200 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name"]
     },
@@ -61,25 +70,61 @@
       "description": "Restock order from a supplier",
       "type": "object",
       "properties": {
-        "supplierId": { "type": "string" },
+        "supplierId": { "type": "string", "maxLength": 128 },
         "items": { "type": "array" },
         "total": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "received", "cancelled"] },
-        "timestamp": { "type": "string", "format": "date-time" }
+        "storeId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["supplierId", "items", "total", "status", "timestamp"]
+    },
+    "Settings": {
+      "title": "Settings",
+      "description": "Store-level POS settings",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 500 },
+        "phone": { "type": "string", "maxLength": 50 },
+        "taxRate": { "type": "number" },
+        "managerPin": { "type": "string", "maxLength": 20 },
+        "gcashApiKey": { "type": "string", "maxLength": 256 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Activity audit trail entries",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 100 },
+        "details": { "type": "string", "maxLength": 500 },
+        "user": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "enum": ["delete", "update", "security", "system"] },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "details", "user", "type"]
     },
     "User": {
       "title": "User",
       "description": "System user with specific roles",
       "type": "object",
       "properties": {
-        "email": { "type": "string" },
+        "username": { "type": "string", "maxLength": 100 },
+        "uniqueUsername": { "type": "string", "maxLength": 200 },
         "role": { "type": "string", "enum": ["owner", "admin", "cashier"] },
-        "name": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "name": { "type": "string", "maxLength": 200 },
+        "isSupreme": { "type": "boolean" },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "role", "name"]
+      "required": ["role", "name"]
     }
   },
   "firestore": {
@@ -102,6 +147,14 @@
     "purchases": {
       "schema": "Purchase",
       "description": "History of purchase orders from suppliers"
+    },
+    "settings": {
+      "schema": "Settings",
+      "description": "Store settings documents"
+    },
+    "audit_log": {
+      "schema": "AuditLog",
+      "description": "Audit log records"
     },
     "users": {
       "schema": "User",

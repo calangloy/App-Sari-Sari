@@ -13,7 +13,7 @@ import {
 import { useCollection } from '../lib/db';
 import { orderBy, limit } from 'firebase/firestore';
 import { format } from 'date-fns';
-import { cn } from '../lib/utils';
+import { cn, toDateValue } from '../lib/utils';
 
 interface AuditRecord {
   id: string;
@@ -78,7 +78,7 @@ export const AuditLogView = () => {
                 </tr>
               ) : (
                 filteredLogs.map((log) => {
-                  const date = log.timestamp?.toDate ? log.timestamp.toDate() : new Date();
+                  const date = toDateValue(log.timestamp);
                   return (
                     <tr key={log.id} className="hover:bg-slate-50/50 transition-colors">
                       <td className="px-6 py-4">
@@ -90,9 +90,9 @@ export const AuditLogView = () => {
                       <td className="px-6 py-4 text-xs font-bold text-slate-900">
                         <div className="flex items-center gap-2">
                            <div className="w-6 h-6 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center text-[10px]">
-                              {log.user[0].toUpperCase()}
+                              {(log.user || 'S')[0].toUpperCase()}
                            </div>
-                           {log.user}
+                           {log.user || 'System'}
                         </div>
                       </td>
                       <td className="px-6 py-4">

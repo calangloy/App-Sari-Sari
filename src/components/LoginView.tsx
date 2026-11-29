@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword } from 'firebase/auth';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
+import { enterDemoMode } from '../lib/db';
 import { motion } from 'motion/react';
-import { LogIn, Store, AlertCircle, Loader2, Compass, ArrowLeft, Shield } from 'lucide-react';
+import { LogIn, Store, AlertCircle, Loader2, Compass, ArrowLeft, Shield, Play, ShoppingBag } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-export const LoginView = () => {
+export const LoginView = ({ onEnterDemo }: { onEnterDemo?: (role: 'owner' | 'cashier') => void }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   
@@ -20,6 +21,11 @@ export const LoginView = () => {
   const [staffUsername, setStaffUsername] = useState('');
   const [password, setPassword] = useState('');
 
+  const handleDemoLogin = (role: 'owner' | 'cashier') => {
+    enterDemoMode(role);
+    onEnterDemo?.(role);
+  };
+
   const handleGoogleLogin = async () => {
     setIsLoading(true);
     setError(null);
@@ -27,8 +33,14 @@ export const LoginView = () => {
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
     } catch (err: any) {
-      console.error(err);
-      setError(err.message || "Failed admin validation.");
+      if (err?.code === 'auth/popup-blocked') {
+        setError("Sign-in popup was blocked by your browser. Please allow popups for this site or open the app in a new tab, then try again.");
+      } else if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+        setError("Sign-in window was closed before completing login. Please try again.");
+      } else {
+        console.error(err);
+        setError(err?.message || "Failed admin validation.");
+      }
     } finally {
       setIsLoading(false);
     }
@@ -165,11 +177,39 @@ export const LoginView = () => {
           )}
 
           {step === 'store' ? (
-            // STEP 1: CONNECT TO STORE REGISTER
+            // STEP 1: CONNECT TO STORE REGISTER OR DEMO LOGIN
             <div className="space-y-6">
-              <div className="text-center space-y-1">
-                <h2 className="text-lg font-black text-slate-900 uppercase tracking-tight">Enter Store Register</h2>
-                <p className="text-xs text-slate-400">Specify your unique Store Code identifier to access the staff gate.</p>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-black text-slate-900 uppercase tracking-wider">Instant Demo Login</h2>
+                  <span className="text-[11px] font-medium text-slate-500">Pre-loaded products &amp; prices</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleDemoLogin('owner')}
+                    className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-blue-200 whitespace-nowrap"
+                  >
+                    <Play size={14} className="shrink-0" />
+                    <span>Demo Owner</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDemoLogin('cashier')}
+                    className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <ShoppingBag size={14} className="shrink-0" />
+                    <span>Demo Cashier</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative flex items-center">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="mx-3 shrink-0 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                  Or sign in to your store
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
               </div>
 
               <form onSubmit={handleConnectStore} className="space-y-4">

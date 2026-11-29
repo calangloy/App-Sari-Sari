@@ -142,12 +142,8 @@ export const POSView = ({
     }
   };
 
-  const filteredProducts = products.filter(p => {
-    const nameVal = p.name || '';
-    const barcodeVal = p.barcode || '';
-    return nameVal.toLowerCase().includes(searchTerm.toLowerCase()) || 
-           barcodeVal.includes(searchTerm);
-  });
+  const sortFallback = products;
+  void sortFallback;
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
@@ -237,6 +233,15 @@ export const POSView = ({
 
   const categories = ['All', 'Drinks', 'Snacks', 'Canned Goods', 'Biscuits', 'Milk', 'Ingredients', 'Household', 'Groceries', 'Personal Care', 'Rice & Grains', 'Frozen Food', 'Bakery', 'Stationery', 'Medicine'];
   const [activeCategory, setActiveCategory] = useState('All');
+
+  const filteredProducts = products.filter(p => {
+    const nameVal = p.name || '';
+    const barcodeVal = p.barcode || '';
+    const matchesSearch = nameVal.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          barcodeVal.includes(searchTerm);
+    const matchesCategory = activeCategory === 'All' || p.category === activeCategory;
+    return matchesSearch && matchesCategory;
+  });
 
   if (loading) {
     return (
@@ -584,7 +589,7 @@ export const POSView = ({
               >
                 <div className="w-full aspect-square bg-slate-50 rounded-lg mb-3 flex items-center justify-center text-slate-300 group-hover:bg-blue-50 transition-colors overflow-hidden">
                   {product.imageUrl ? (
-                    <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
+                    <img src={product.imageUrl} alt={product.name} referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
                   ) : (
                     <Package size={28} />
                   )}

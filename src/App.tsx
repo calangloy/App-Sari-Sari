@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { onAuthStateChanged, User, signOut } from 'firebase/auth';
 import { auth, db } from './lib/firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -22,11 +22,26 @@ import {
   LayoutDashboard,
   LogOut,
   Loader2,
-  ShieldCheck
+  ShieldCheck,
+  ShieldAlert,
+  Copy,
+  Check,
+  ExternalLink,
+  RefreshCw
 } from 'lucide-react';
-import { cn, formatCurrency } from './lib/utils';
+import { cn, formatCurrency, toDateValue } from './lib/utils';
 import { startOfDay } from 'date-fns';
-import { useCollection, setGlobalStoreId } from './lib/db';
+import {
+  useCollection,
+  setGlobalStoreId,
+  getDemoUser,
+  addDemoRoleListener,
+  exitDemoMode,
+  resetDemoData,
+  isDemoMode,
+} from './lib/db';
+import firebaseConfig from '../firebase-applet-config.json';
+import firestoreRulesText from '../firestore.rules?raw';
 
 import { LoginView } from './components/LoginView';
 import { DashboardView } from './components/DashboardView';
@@ -42,11 +57,249 @@ import { SystemUser } from './types';
 type View = 'dashboard' | 'pos' | 'inventory' | 'sales' | 'activity' | 'suppliers' | 'settings' | 'admin';
 
 export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [demoUser, setDemoUser] = useState<SystemUser | null>(() => getDemoUser());
+  const [systemUser, setSystemUser] = useState<SystemUser | null>(() => getDemoUser());
+  const [authLoading, setAuthLoading] = useState(() => !getDemoUser());
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
+
+  const loadUserProfile = useCallback(async (authUser: User) => {
+    setAuthLoading(true);
+    setPermissionDenied(false);
+    try {
+      const userDocRef = doc(db, 'users', authUser.uid);
+      const userDoc = await getDoc(userDocRef);
+      let sUser: SystemUser | null = null;
+      if (userDoc.exists()) {
+        sUser = { id: userDoc.id, ...userDoc.data() } as SystemUser;
+
+        // AUTO-RESTORE ROLE FOR OWNER:
+        // If the database has incorrectly marked the owner as a cashier/admin but they are the primary owner of this store / account, restore their role to 'owner'
+        const isSupremeEmail = authUser.email?.toLowerCase() === 'calangloy@gmail.com';
+        const isPrimaryOwner = sUser.id === sUser.storeId || !sUser.storeId || isSupremeEmail;
+        if (isPrimaryOwner && sUser.role !== 'owner') {
+          sUser.role = 'owner';
+          try {
+            await setDoc(userDocRef, { role: 'owner' }, { merge: true });
+          } catch (err) {
+            console.error("Failed to automatically restore owner role in Firestore:", err);
+          }
+        }
+      } else {
+        // If user exists in Auth but not in Firestore, create a default profile
+        const isSupreme = authUser.email?.toLowerCase() === 'calangloy@gmail.com' || authUser.providerData.some(p => p.providerId === 'google.com');
+        const defaultUser = {
+          name: authUser.displayName || (isSupreme ? 'Developer Admin' : 'Store Owner'),
+          username: authUser.email ? authUser.email.split('@')[0] : 'owner',
+          role: 'owner' as const,
+          isSupreme,
+        };
+        try {
+          await setDoc(userDocRef, {
+            ...defaultUser,
+            updatedAt: serverTimestamp()
+          });
+          sUser = { id: authUser.uid, ...defaultUser } as SystemUser;
+        } catch (err) {
+          console.error("Failed to auto-profile user", err);
+        }
+      }
+
+      // Maintain supreme developer status
+      const hasGoogleProvider = authUser.providerData.some(p => p.providerId === 'google.com') || authUser.email?.toLowerCase() === 'calangloy@gmail.com';
+      if (hasGoogleProvider && sUser) {
+        sUser.isSupreme = true;
+        if (sUser.role !== 'owner') {
+          sUser.role = 'owner';
+          try {
+            await setDoc(userDocRef, { role: 'owner' }, { merge: true });
+          } catch (err) {
+            console.error("Failed safety restore owner role:", err);
+          }
+        }
+      }
+      setSystemUser(sUser);
+    } catch (err: any) {
+      if (err?.code === 'permission-denied' || err?.message?.includes('Missing or insufficient permissions')) {
+        setPermissionDenied(true);
+      } else {
+        console.error("Failed to load user profile:", err);
+      }
+      setSystemUser(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncDemo = () => {
+      const dUser = getDemoUser();
+      setDemoUser(dUser);
+      if (dUser) {
+        setSystemUser(dUser);
+        setPermissionDenied(false);
+        setGlobalStoreId(dUser.storeId || dUser.id);
+        setAuthLoading(false);
+      }
+    };
+    syncDemo();
+    const unsubDemo = addDemoRoleListener(() => syncDemo());
+
+    const unsubscribe = onAuthStateChanged(auth, async (authUser) => {
+      setUser(authUser);
+      const activeDemo = getDemoUser();
+      if (activeDemo) {
+        setSystemUser(activeDemo);
+        setAuthLoading(false);
+        return;
+      }
+      if (authUser) {
+        await loadUserProfile(authUser);
+      } else {
+        setSystemUser(null);
+        setPermissionDenied(false);
+        setGlobalStoreId(null);
+        setAuthLoading(false);
+      }
+    });
+    return () => {
+      unsubDemo();
+      unsubscribe();
+    };
+  }, [loadUserProfile]);
+
+  const handleLogout = async () => {
+    if (isDemoMode()) {
+      exitDemoMode();
+      setDemoUser(null);
+      setSystemUser(null);
+      return;
+    }
+    try {
+      await signOut(auth);
+    } catch (error) {
+      console.error('Logout failed', error);
+    }
+  };
+
+  const handleCopyRules = async () => {
+    try {
+      await navigator.clipboard.writeText(firestoreRulesText);
+      setCopiedRules(true);
+      setTimeout(() => setCopiedRules(false), 2500);
+    } catch (err) {
+      console.error('Failed to copy rules', err);
+    }
+  };
+
+  if (authLoading) {
+    return (
+      <div className="h-screen bg-slate-900 flex items-center justify-center">
+        <Loader2 className="text-blue-500 animate-spin" size={48} />
+      </div>
+    );
+  }
+
+  if (!user && !demoUser) {
+    return <LoginView onEnterDemo={() => setDemoUser(getDemoUser())} />;
+  }
+
+  if (permissionDenied) {
+    const rulesUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/rules`;
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-6">
+        <div className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-800">
+          <div className="bg-slate-950 p-6 flex items-center gap-4 border-b border-slate-800">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+              <ShieldAlert className="text-amber-400" size={26} />
+            </div>
+            <div>
+              <h1 className="text-lg font-black text-white tracking-tight">Firestore Security Rules Update Required</h1>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Signed in as <span className="text-slate-200 font-semibold">{user.email}</span> on project{' '}
+                <span className="text-blue-400 font-mono">{firebaseConfig.projectId}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-5 text-sm text-slate-700">
+            <p className="leading-relaxed">
+              Firestore is denying authenticated read requests on <span className="font-mono font-bold text-slate-900">{firebaseConfig.projectId}</span>.
+              This usually happens when Firebase Test Mode rules expire after 30 days or when the updated <span className="font-mono">firestore.rules</span> have not been published in your Firebase Console yet.
+            </p>
+
+            <ol className="list-decimal list-inside space-y-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-2xl p-4">
+              <li>Click <strong>Copy Firestore Rules</strong> below.</li>
+              <li>
+                Open{' '}
+                <a
+                  href={rulesUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-600 font-bold hover:underline inline-flex items-center gap-1"
+                >
+                  Firebase Console Firestore Rules <ExternalLink size={12} />
+                </a>
+                .
+              </li>
+              <li>Paste the copied rules into the editor and click <strong>Publish</strong>.</li>
+              <li>Return here and click <strong>Retry Connection</strong>.</li>
+            </ol>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                onClick={handleCopyRules}
+                className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors"
+              >
+                {copiedRules ? <Check size={16} /> : <Copy size={16} />}
+                <span>{copiedRules ? 'Rules Copied!' : 'Copy Firestore Rules'}</span>
+              </button>
+
+              <a
+                href={rulesUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-colors"
+              >
+                <ExternalLink size={16} />
+                <span>Open Firebase Console</span>
+              </a>
+
+              <button
+                onClick={() => loadUserProfile(user)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors"
+              >
+                <RefreshCw size={16} />
+                <span>Retry Connection</span>
+              </button>
+
+              <button
+                onClick={handleLogout}
+                className="ml-auto flex items-center gap-2 px-4 py-2.5 text-red-600 hover:bg-red-50 font-bold text-xs uppercase tracking-wider rounded-xl transition-colors"
+              >
+                <LogOut size={16} />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return <AuthenticatedApp systemUser={systemUser} handleLogout={handleLogout} />;
+}
+
+function AuthenticatedApp({
+  systemUser,
+  handleLogout,
+}: {
+  systemUser: SystemUser | null;
+  handleLogout: () => Promise<void>;
+}) {
   const [activeView, setActiveView] = useState<View>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [user, setUser] = useState<User | null>(null);
-  const [systemUser, setSystemUser] = useState<SystemUser | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
   const [isOwnerCashierMode, setIsOwnerCashierMode] = useState(() => localStorage.getItem('isOwnerCashierMode') === 'true');
 
@@ -72,70 +325,6 @@ export default function App() {
   }, [systemUser, isOwnerCashierMode]);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (authUser) => {
-      setUser(authUser);
-      if (authUser) {
-        const userDocRef = doc(db, 'users', authUser.uid);
-        const userDoc = await getDoc(userDocRef);
-        let sUser: SystemUser | null = null;
-        if (userDoc.exists()) {
-          sUser = { id: userDoc.id, ...userDoc.data() } as SystemUser;
-          
-          // AUTO-RESTORE ROLE FOR OWNER:
-          // If the database has incorrectly marked the owner as a cashier/admin but they are the primary owner of this store / account, restore their role to 'owner'
-          const isPrimaryOwner = sUser.id === sUser.storeId || !sUser.storeId || authUser.email === 'CalangLoy@gmail.com';
-          if (isPrimaryOwner && sUser.role !== 'owner') {
-            sUser.role = 'owner';
-            try {
-              await setDoc(userDocRef, { role: 'owner' }, { merge: true });
-            } catch (err) {
-              console.error("Failed to automatically restore owner role in Firestore:", err);
-            }
-          }
-        } else {
-          // If user exists in Auth but not in Firestore, create a default profile
-          const isSupreme = authUser.email === 'CalangLoy@gmail.com' || authUser.providerData.some(p => p.providerId === 'google.com');
-          const defaultUser = {
-            name: authUser.displayName || (isSupreme ? 'Developer Admin' : 'Store Owner'),
-            username: authUser.email ? authUser.email.split('@')[0] : 'owner',
-            role: 'owner' as const,
-            isSupreme,
-          };
-          try {
-            await setDoc(userDocRef, {
-              ...defaultUser,
-              updatedAt: serverTimestamp()
-            });
-            sUser = { id: authUser.uid, ...defaultUser } as SystemUser;
-          } catch (err) {
-            console.error("Failed to auto-profile user", err);
-          }
-        }
-
-        // Maintain supreme developer status
-        const hasGoogleProvider = authUser.providerData.some(p => p.providerId === 'google.com') || authUser.email === 'CalangLoy@gmail.com';
-        if (hasGoogleProvider && sUser) {
-          sUser.isSupreme = true;
-          if (sUser.role !== 'owner') {
-            sUser.role = 'owner';
-            try {
-              await setDoc(userDocRef, { role: 'owner' }, { merge: true });
-            } catch (err) {
-              console.error("Failed safety restore owner role:", err);
-            }
-          }
-        }
-        setSystemUser(sUser);
-      } else {
-        setSystemUser(null);
-        setGlobalStoreId(null);
-      }
-      setAuthLoading(false);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
     if (systemUser) {
       if (systemUser.isSupreme) {
         if (allStores.length > 0 && !selectedStoreId) {
@@ -152,26 +341,6 @@ export default function App() {
       setGlobalStoreId(null);
     }
   }, [systemUser, allStores.length, selectedStoreId]);
-
-  const handleLogout = async () => {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.error('Logout failed', error);
-    }
-  };
-
-  if (authLoading) {
-    return (
-      <div className="h-screen bg-slate-900 flex items-center justify-center">
-        <Loader2 className="text-blue-500 animate-spin" size={48} />
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <LoginView />;
-  }
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -193,7 +362,7 @@ export default function App() {
 
   const totalRevenueToday = sales
     .filter(s => {
-      const date = (s.timestamp as any)?.toDate ? (s.timestamp as any).toDate() : new Date();
+      const date = toDateValue(s.timestamp);
       return date >= startOfDay(new Date());
     })
     .reduce((sum, s) => sum + (s.total || 0), 0);
@@ -325,6 +494,16 @@ export default function App() {
               {navItems.find(i => i.id === activeView)?.label || activeView}
             </h2>
             <div className="flex items-center gap-6">
+              {isDemoMode() && (
+                <button
+                  onClick={resetDemoData}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
+                  title="Restore sample demo products, suppliers, and sales"
+                >
+                  <RefreshCw size={14} />
+                  <span>Reset Demo Data</span>
+                </button>
+              )}
               {systemUser?.isSupreme && allStores.length > 0 && (
                 <div className="flex items-center gap-2 bg-blue-50 border border-blue-100 px-4 py-1.5 rounded-xl">
                   <span className="text-[10px] font-black uppercase text-blue-600 tracking-wider">Scoping Store:</span>

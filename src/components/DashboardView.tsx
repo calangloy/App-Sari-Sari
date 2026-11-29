@@ -9,10 +9,10 @@ import {
   Clock,
   Loader2
 } from 'lucide-react';
-import { formatCurrency, cn } from '../lib/utils';
+import { formatCurrency, cn, toDateValue } from '../lib/utils';
 import { useCollection } from '../lib/db';
 import { Product, Sale, SystemUser } from '../types';
-import { orderBy, limit, Timestamp } from 'firebase/firestore';
+import { orderBy } from 'firebase/firestore';
 import { format } from 'date-fns';
 
 export const DashboardView = ({ user }: { user: SystemUser | null }) => {
@@ -45,7 +45,7 @@ export const DashboardView = ({ user }: { user: SystemUser | null }) => {
   today.setHours(0, 0, 0, 0);
 
   const todaysSales = sales.filter(s => {
-    const date = (s.timestamp as any as Timestamp)?.toDate();
+    const date = toDateValue(s.timestamp);
     return date >= today;
   });
 
@@ -68,7 +68,7 @@ export const DashboardView = ({ user }: { user: SystemUser | null }) => {
   ];
 
   const recentTransactions = sales.slice(0, 5).map(s => {
-    const date = (s.timestamp as any as Timestamp)?.toDate();
+    const date = toDateValue(s.timestamp);
     return {
       id: s.id,
       time: date ? format(date, 'hh:mm a') : 'Recently',

@@ -20,6 +20,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { dbService, useCollection } from '../lib/db';
+import { SAMPLE_PRODUCTS, SAMPLE_SUPPLIERS } from '../lib/sampleData';
 import { serverTimestamp, orderBy, doc, setDoc } from 'firebase/firestore';
 import { db, createInternalAuthUser } from '../lib/firebase';
 import { SystemUser } from '../types';
@@ -209,33 +210,25 @@ export const SettingsView = ({ user }: { user: SystemUser | null }) => {
     }
     setIsSeeding(true);
     try {
-      // 1. Seed Suppliers first and get their IDs
-      const suppliersData = [
-        { name: 'Mega Beverages Inc.', contactPerson: 'John Smith', phone: '09123334444', email: 'sales@megabev.com' },
-        { name: 'Valley Snacks Corp.', contactPerson: 'Jane Doe', phone: '09224445555', email: 'orders@valleysnacks.ph' },
-      ];
-
-      const supplierIds: string[] = [];
-      for (const s of suppliersData) {
-        const docRef = await dbService.add('suppliers', s);
-        if (docRef) supplierIds.push(docRef.id);
+      const supplierIdMap: Record<string, string> = {};
+      for (const s of SAMPLE_SUPPLIERS) {
+        const { id: sampleId, storeId: _ignoreStore, ...supplierPayload } = s;
+        const docRef = await dbService.add('suppliers', supplierPayload);
+        if (docRef?.id) {
+          supplierIdMap[sampleId] = docRef.id;
+        }
       }
 
-      const defaultSupplierId = supplierIds[0] || 'manual-entry';
-      const secondSupplierId = supplierIds[1] || defaultSupplierId;
-
-      // 2. Seed Products with real supplier IDs
-      const productsData = [
-        { barcode: '123456789', name: 'Piattos Cheese 40g', costPrice: 12, sellingPrice: 15, stockLevel: 24, category: 'Snacks', supplierId: defaultSupplierId },
-        { barcode: '987654321', name: 'Coke 1.5L', costPrice: 65, sellingPrice: 75, stockLevel: 10, category: 'Beverages', supplierId: defaultSupplierId },
-        { barcode: '112233445', name: 'Bear Brand 33g', costPrice: 14, sellingPrice: 16, stockLevel: 50, category: 'Milk', supplierId: secondSupplierId },
-      ];
-
-      for (const p of productsData) {
-        await dbService.add('products', { ...p, updatedAt: serverTimestamp() });
+      for (const p of SAMPLE_PRODUCTS) {
+        const { id: _ignoreId, storeId: _ignoreStore, supplierId, ...productPayload } = p;
+        await dbService.add('products', {
+          ...productPayload,
+          supplierId: supplierIdMap[supplierId] || supplierId,
+          updatedAt: serverTimestamp(),
+        });
       }
 
-      alert("Database seeded successfully with linked suppliers!");
+      alert("Database seeded with sample products, pictures, prices, and suppliers!");
     } catch (error) {
       console.error(error);
       alert("Failed to seed database. Check console for details.");

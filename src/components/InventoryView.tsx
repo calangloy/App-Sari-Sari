@@ -162,7 +162,7 @@ export const InventoryView = ({ user }: { user: SystemUser | null }) => {
                   <td className="px-6 py-4">
                     <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center">
                       {product.imageUrl ? (
-                        <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" />
+                        <img src={product.imageUrl} alt={product.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                       ) : (
                         <Package className="text-slate-300" size={18} />
                       )}

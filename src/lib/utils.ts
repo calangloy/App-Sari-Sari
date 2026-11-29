@@ -11,3 +11,12 @@ export function formatCurrency(amount: number) {
     currency: "PHP",
   }).format(amount);
 }
+
+export function toDateValue(ts: any): Date {
+  if (!ts) return new Date();
+  if (ts instanceof Date) return ts;
+  if (typeof ts?.toDate === 'function') return ts.toDate();
+  if (typeof ts?.seconds === 'number') return new Date(ts.seconds * 1000);
+  const parsed = new Date(ts);
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
+}

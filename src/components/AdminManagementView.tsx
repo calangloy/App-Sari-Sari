@@ -14,7 +14,7 @@ import {
   EyeOff,
   Key
 } from 'lucide-react';
-import { useCollection, dbService } from '../lib/db';
+import { useCollection, dbService, isDemoMode } from '../lib/db';
 import { SystemUser } from '../types';
 import { orderBy, serverTimestamp, doc, setDoc } from 'firebase/firestore';
 import { db, createInternalAuthUser, updateInternalAuthUserPassword } from '../lib/firebase';
@@ -45,13 +45,12 @@ export const AdminManagementView = ({ currentUser }: { currentUser: SystemUser |
     }
     setIsSavingPassword(true);
     try {
-      const uName = userToUpdate.uniqueUsername || userToUpdate.username;
-      const currentPass = (userToUpdate as any).password || '123456';
+      if (!isDemoMode()) {
+        const uName = userToUpdate.uniqueUsername || userToUpdate.username;
+        const currentPass = (userToUpdate as any).password || '123456';
+        await updateInternalAuthUserPassword(uName, currentPass, freshPassword);
+      }
 
-      // Update in Firebase Auth (using our robust sandbox auth changer helper)
-      await updateInternalAuthUserPassword(uName, currentPass, freshPassword);
-
-      // Save into the Firestore document
       await dbService.update('users', userToUpdate.id, { password: freshPassword });
 
       setEditingUserId(null);
@@ -74,24 +73,35 @@ export const AdminManagementView = ({ currentUser }: { currentUser: SystemUser |
       const roleIsOwner = newUserData.role === 'owner';
       
       if (!roleIsOwner) {
-        // Scoped to the current store to avoid global namespace conflicts
         const storeIdContext = currentUser.storeId || currentUser.id;
         uniqueUsername = `${sanitizedUsername}_${storeIdContext}`;
       }
 
-      // 1. Create Auth user first with fixed password: 123456 (per firebase minimum 6 character validation)
-      const uid = await createInternalAuthUser(uniqueUsername, '123456');
-      
-      // 2. Create Firestore record with the SAME id
-      await setDoc(doc(db, 'users', uid), {
-        name: newUserData.name,
-        username: sanitizedUsername,
-        uniqueUsername: uniqueUsername,
-        role: newUserData.role,
-        password: '123456', // Stored so both managers and the developer can see & edit
-        storeId: roleIsOwner ? uid : (currentUser.storeId || currentUser.id),
-        createdAt: serverTimestamp()
-      });
+      if (isDemoMode()) {
+        await dbService.add('users', {
+          name: newUserData.name,
+          username: sanitizedUsername,
+          uniqueUsername,
+          role: newUserData.role,
+          password: '123456',
+          storeId: currentUser.storeId || currentUser.id,
+          createdAt: new Date().toISOString(),
+        });
+      } else {
+        // 1. Create Auth user first with fixed password: 123456 (per firebase minimum 6 character validation)
+        const uid = await createInternalAuthUser(uniqueUsername, '123456');
+        
+        // 2. Create Firestore record with the SAME id
+        await setDoc(doc(db, 'users', uid), {
+          name: newUserData.name,
+          username: sanitizedUsername,
+          uniqueUsername: uniqueUsername,
+          role: newUserData.role,
+          password: '123456', // Stored so both managers and the developer can see & edit
+          storeId: roleIsOwner ? uid : (currentUser.storeId || currentUser.id),
+          createdAt: serverTimestamp()
+        });
+      }
 
       setIsAddingUser(false);
       setNewUserData({ name: '', username: '', role: 'cashier' });

@@ -3,8 +3,8 @@ import { X, Landmark, Calendar, Package, TrendingUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useCollection } from '../lib/db';
 import { Purchase, Supplier } from '../types';
-import { formatCurrency } from '../lib/utils';
-import { where, orderBy } from 'firebase/firestore';
+import { formatCurrency, toDateValue } from '../lib/utils';
+import { where } from 'firebase/firestore';
 
 interface PurchaseLogModalProps {
   isOpen: boolean;
@@ -18,9 +18,9 @@ export const PurchaseLogModal = ({ isOpen, onClose, supplier }: PurchaseLogModal
     where('supplierId', '==', supplier.id || '')
   );
 
-  const purchases = [...rawPurchases].sort((a, b) => 
-    new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-  );
+  const purchases = rawPurchases
+    .filter((p) => p.supplierId === supplier.id)
+    .sort((a, b) => toDateValue(b.timestamp).getTime() - toDateValue(a.timestamp).getTime());
 
   return (
     <AnimatePresence>
@@ -64,7 +64,7 @@ export const PurchaseLogModal = ({ isOpen, onClose, supplier }: PurchaseLogModal
                       <div className="flex justify-between items-start mb-3">
                         <div className="flex items-center gap-2 text-slate-500 font-bold text-[10px] uppercase tracking-widest">
                           <Calendar size={12} />
-                          {new Date(purchase.timestamp).toLocaleDateString(undefined, {
+                          {toDateValue(purchase.timestamp).toLocaleDateString(undefined, {
                             year: 'numeric',
                             month: 'short',
                             day: 'numeric',

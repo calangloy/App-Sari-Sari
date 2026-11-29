@@ -14,9 +14,9 @@ import {
 } from 'lucide-react';
 import { useCollection } from '../lib/db';
 import { Sale } from '../types';
-import { formatCurrency, cn } from '../lib/utils';
-import { orderBy, Timestamp } from 'firebase/firestore';
-import { format, startOfDay, endOfDay, subDays, isWithinInterval } from 'date-fns';
+import { formatCurrency, cn, toDateValue } from '../lib/utils';
+import { orderBy } from 'firebase/firestore';
+import { format, startOfDay, subDays } from 'date-fns';
 
 export const SalesView = () => {
   const { data: sales, loading } = useCollection<Sale>('sales', orderBy('timestamp', 'desc'));
@@ -24,8 +24,7 @@ export const SalesView = () => {
   const [searchTerm, setSearchTerm] = useState('');
 
   const filteredSales = sales.filter(sale => {
-    // If timestamp is not yet set by server, treat as 'now' for filtering
-    const saleDate = sale.timestamp ? (sale.timestamp as Timestamp).toDate() : new Date();
+    const saleDate = toDateValue(sale.timestamp);
     const now = new Date();
 
     let isInDateRange = true;
@@ -37,8 +36,10 @@ export const SalesView = () => {
       isInDateRange = saleDate >= startOfDay(subDays(now, 30));
     }
 
-    const matchesSearch = sale.id.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          (sale.orderId && sale.orderId.toLowerCase().includes(searchTerm.toLowerCase()));
+    const saleId = (sale.id || '').toLowerCase();
+    const orderId = ((sale as any).orderId || '').toLowerCase();
+    const q = searchTerm.toLowerCase();
+    const matchesSearch = saleId.includes(q) || orderId.includes(q);
 
     return isInDateRange && matchesSearch;
   });
@@ -46,6 +47,28 @@ export const SalesView = () => {
   const totalRevenue = filteredSales.reduce((acc, current) => acc + (current.total || 0), 0);
   const totalOrders = filteredSales.length;
   const avgOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;
+
+  const exportSalesCSV = () => {
+    if (filteredSales.length === 0) return;
+    const headers = ['Order ID', 'Date', 'Payment Method', 'Items', 'Total'];
+    const rows = filteredSales.map(s => [
+      (s as any).orderId || s.id || '',
+      format(toDateValue(s.timestamp), 'yyyy-MM-dd HH:mm'),
+      s.paymentMethod,
+      s.items.map(i => `${i.name} x${i.quantity}`).join('; '),
+      s.total.toFixed(2),
+    ]);
+    const csv = [headers.join(','), ...rows.map(r => r.map(f => `"${String(f).replace(/"/g, '""')}"`).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sales_report_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -55,7 +78,10 @@ export const SalesView = () => {
           <p className="text-slate-500 font-medium">Track your store's financial performance</p>
         </div>
         <div className="flex gap-2">
-          <button className="flex items-center gap-2 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider text-slate-600 hover:bg-slate-50 transition-all">
+          <button
+            onClick={exportSalesCSV}
+            className="flex items-center gap-2 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider text-slate-600 hover:bg-slate-50 transition-all"
+          >
             <Download size={16} />
             Export CSV
           </button>
@@ -74,7 +100,7 @@ export const SalesView = () => {
             </span>
           </div>
           <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">Total Revenue</p>
-          <h3 className="text-3xl font-black text-slate-900 mt-1">{formatCurrency(totalRevenue)}</h3>
+          <h3 className="text-3xl font-black text-slate-900 mt-1 tabular-nums">{formatCurrency(totalRevenue)}</h3>
         </div>
 
         <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
@@ -84,7 +110,7 @@ export const SalesView = () => {
             </div>
           </div>
           <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">Transactions</p>
-          <h3 className="text-3xl font-black text-slate-900 mt-1">{totalOrders}</h3>
+          <h3 className="text-3xl font-black text-slate-900 mt-1 tabular-nums">{totalOrders}</h3>
         </div>
 
         <div className="bg-white p-6 rounded-[2rem] border border-slate-200 shadow-sm">
@@ -94,7 +120,7 @@ export const SalesView = () => {
             </div>
           </div>
           <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">Avg. Order Value</p>
-          <h3 className="text-3xl font-black text-slate-900 mt-1">{formatCurrency(avgOrderValue)}</h3>
+          <h3 className="text-3xl font-black text-slate-900 mt-1 tabular-nums">{formatCurrency(avgOrderValue)}</h3>
         </div>
       </div>
 
@@ -155,9 +181,9 @@ export const SalesView = () => {
                 filteredSales.map((sale) => (
                   <tr key={sale.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-6 py-4">
-                      <div className="font-bold text-slate-900 text-sm">#{sale.orderId || sale.id.slice(0, 8)}</div>
+                      <div className="font-bold text-slate-900 text-sm">#{(sale as any).orderId || (sale.id || '').slice(0, 8)}</div>
                       <div className="text-xs text-slate-500 font-medium">
-                        {sale.timestamp ? format((sale.timestamp as Timestamp).toDate(), 'MMM dd, yyyy • hh:mm aa') : 'Pending'}
+                        {sale.timestamp ? format(toDateValue(sale.timestamp), 'MMM dd, yyyy • hh:mm aa') : 'Pending'}
                       </div>
                     </td>
                     <td className="px-6 py-4">
